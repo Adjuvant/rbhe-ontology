@@ -1,0 +1,561 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ontology Explorer | D3.js</title>
+    <script src="https://d3js.org/d3.v7.min.js"></script>
+    <style>
+        :root {
+            --bg: #0f172a;
+            --panel: #1e293b;
+            --text: #f8fafc;
+            --accent: #38bdf8;
+            --node-bg: #334155;
+            --button-hover: #0ea5e9;
+        }
+
+        body {
+            margin: 0;
+            padding: 0;
+            background-color: var(--bg);
+            color: var(--text);
+            font-family: 'Inter', -apple-system, sans-serif;
+            overflow: hidden;
+            display: flex;
+        }
+
+        #graph-container {
+            flex-grow: 1;
+            height: 100vh;
+            cursor: grab;
+        }
+
+        #graph-container:active { cursor: grabbing; }
+
+        #details-panel {
+            width: 350px;
+            background: var(--panel);
+            border-left: 1px solid #334155;
+            padding: 24px;
+            height: 100vh;
+            box-sizing: border-box;
+            overflow-y: auto;
+            box-shadow: -4px 0 15px rgba(0,0,0,0.3);
+            z-index: 10;
+        }
+
+        .node circle {
+            fill: var(--node-bg);
+            stroke: var(--accent);
+            stroke-width: 2px;
+            transition: r 0.2s, fill 0.2s;
+        }
+
+        .node--collapsed circle {
+            fill: var(--accent);
+        }
+
+        .node text {
+            font-size: 11px;
+            fill: var(--text);
+            text-shadow: 0 1px 2px rgba(0,0,0,0.8);
+            pointer-events: none;
+        }
+
+        .link {
+            fill: none;
+            stroke: #475569;
+            stroke-width: 1.5px;
+            stroke-opacity: 0.4;
+        }
+
+        h2 { color: var(--accent); margin-top: 0; font-size: 1.2rem; }
+        .meta { font-size: 0.8rem; color: #94a3b8; margin-bottom: 12px; }
+        .description { line-height: 1.6; font-size: 0.95rem; color: #cbd5e1; }
+        .instruction { font-size: 0.8rem; color: #64748b; font-style: italic; margin-top: 20px; }
+
+        .button-group {
+            display: flex;
+            gap: 8px;
+            margin-bottom: 24px;
+        }
+
+        button {
+            background: var(--node-bg);
+            border: 1px solid var(--accent);
+            color: var(--text);
+            padding: 6px 12px;
+            border-radius: 4px;
+            cursor: pointer;
+            font-size: 0.75rem;
+            transition: all 0.2s;
+            flex: 1;
+        }
+
+        button:hover {
+            background: var(--button-hover);
+            border-color: var(--text);
+        }
+
+        .tag {
+            display: inline-block;
+            padding: 2px 8px;
+            border-radius: 4px;
+            background: #0ea5e9;
+            font-size: 0.7rem;
+            font-weight: bold;
+            text-transform: uppercase;
+        }
+    </style>
+</head>
+<body>
+
+<div id="graph-container"></div>
+
+<div id="details-panel">
+    <div id="controls">
+        <h2>Ontology Explorer</h2>
+        <div class="button-group">
+            <button id="expand-btn">Expand All</button>
+            <button id="collapse-btn">Collapse All</button>
+        </div>
+    </div>
+
+    <div id="empty-state">
+        <p class="description">Click a node to explore connections and view descriptions.</p>
+        <p class="instruction">Scroll to zoom, drag to pan.<br>Click nodes to expand/collapse.</p>
+    </div>
+
+    <div id="node-content" style="display: none;">
+        <div class="meta">Level <span id="view-level"></span></div>
+        <h2 id="view-id">Select a Node</h2>
+        <div class="description" id="view-description"></div>
+        <div id="view-parent" style="margin-top:20px; font-size: 0.8rem; color: #64748b;"></div>
+    </div>
+</div>
+
+<script>
+    // Embedded CSV data to prevent fetch errors in the preview environment
+    const csvData = `id,description,level,parent
+Entity,base structure,0,
+is_,"a state (of being), classification or type",1,Entity
+exposed_to_systemic_risk,"the entity is situated within conditions where multiple interacting pressures operate across space and time, such that harms may propagate, combine, or escalate through cascading, compound, or catastrophic dynamics, even if no single isolated threat is sufficient on its own to cause failure or injury",2,is_
+catastrophic_risk,chronic and serve harm or death of 10% or more of the current population,3,exposed_to_systemic_risk
+compound_risk,"multiple risks, of different types, effecting a vulnerability at a speed and scale that compromises the systems ability to recover.",3,exposed_to_systemic_risk
+cascade_risk,"risk that increases in magnitude, in other parts of the system, following on from an initial event (A → B+ → C++)",3,exposed_to_systemic_risk
+at_risk_of,"can be harmed in some way, via some mechanism",2,is_
+diel_rhythm_disruption,alteration or destabilisation of an organism’s normal 24-hour activity pattern due to environmental or anthropogenic factors,3,at_risk_of
+fragmentation,breaking of a coherent activity pattern into irregular or shortened bouts across the day–night cycle,4,diel_rhythm_disruption
+shift,a sustained change in the timing of activity within the 24-hour cycle without complete loss of rhythmicity.,4,diel_rhythm_disruption
+mental_injury,"harm affecting cognitive, emotional, or behavioural functioning",3,at_risk_of
+acute_stress_state,temporary elevation of stress responses altering normal behavioural and physiological functioning,4,mental_injury
+chronic_stress_state,sustained elevation of stress responses altering normal behavioural and physiological functioning,4,mental_injury
+physical_injury,harm involving damage to bodily structures or physiological function,3,at_risk_of
+predation,"loss of life due to being hunted, killed, and eaten by another organism",4,physical_injury
+trauma,damage caused by acute physical force or impact,4,physical_injury
+toxicological,physiological harm caused by chemical or biological toxins,4,physical_injury
+epigenetic,"environmental stressors induce stable, heritable changes in gene regulation without altering DNA sequence, resulting in altered physiological function, development, or stress response",4,physical_injury
+restriction,"harm arising from channelling or otherwise negativity constraining, freedoms.",3,at_risk_of
+behavioural,forced alteration or narrowing of behavioural options and expression,4,restriction
+suitable_habitat,loss of access to required spaces or environments,4,restriction
+movement,limitation of normal mobility or dispersal,4,restriction
+sensory_disruption,susceptible to interference with its sensory perception or processing (https://doi.org/10.1038/s41559-020-1135-4),3,at_risk_of
+misdirection,"a sensory pollutant mimics, resembles, or substitutes for a natural sensory cue, causing the organism to orient toward, respond to, or act upon a false or misleading signal",4,sensory_disruption
+distraction,"a salient sensory pollutant captures or diverts attention away from a biologically relevant cue, even without direct overlap in sensory properties, thereby impairing perception, decision-making, or behavioural response",4,sensory_disruption
+masking,sensory pollutant overlaps with the target sensory cue in physical properties reducing or preventing the organism’s ability to detect or discriminate the original cue,4,sensory_disruption
+has_,"possesses, exhibits, or contains an attribute, property, or component",1,Entity
+dreams,Endogenous stimulation of memory and physical systems during sleep.,2,has_
+memory_consolidation,"Process where newly formed memories are stabilised and strengthened in the brain, so they become long‑term memories rather than fading away.",3,dreams
+mental_replay,"Reactivation during rest or sleep of neural activity patterns that occurred during waking experience, effectively “playing back” past events in the brain.",3,dreams
+oneiric_behaviours,Observable bodily movements or actions during sleep that are caused by dreaming and used as evidence that a dream is occurring.,3,dreams
+drivers_internal_state,"Ecological drivers shaping when and why movement occurs, described without human-centric assumptions.",3,mobility
+mobility,"the capacity of an organism to move through its environment, including the mode, range, frequency, and energetic cost of movement, as shaped by anatomy, physiology, behaviour, and environmental conditions",2,has_
+exploration_driver,Movement linked to habitat sampling or route discovery,4,drivers_internal_state
+avoidance_driver,"Movement driven by reducing exposure to threats such as predators, disturbance, or harmful conditions.",4,drivers_internal_state
+thermoregulation_driver,"Movement driven by seeking suitable temperature, moisture, or shelter conditions.",4,drivers_internal_state
+foraging_driver,Movement driven by searching for food or tracking resource distribution.,4,drivers_internal_state
+breeding_driver,"Movement driven by mating, nesting, spawning, or other reproductive requirements.",4,drivers_internal_state
+navigation_and_orientation,"Cues used to orient movement and sensitivity to cue disruption, included where evidence supports it",3,mobility
+cue_dependence,"How strongly movement depends on particular cues, where there is evidence of reliance.",4,navigation_and_orientation
+disruption_sensitivity,"Sensitivity to disruption of cues (for example turbidity, light pollution, noise, flow alteration), grounded in evidence.",4,navigation_and_orientation
+cue_types,"Main cue types used for orientation (for example chemical gradients, flow cues, geomagnetic cues, visual landmarks, memory).",4,navigation_and_orientation
+motion_capacity,"Biophysical limits, performance, and energetic costs that constrain movement",3,mobility
+energetic_cost_sensitivity,"Sensitivity of movement to energetic cost and resource availability, using qualitative proxies if needed.",4,motion_capacity
+movement_mode_mix,"Proportion of time spent in different movement modes, where mixed modes occur.",4,motion_capacity
+max_movement_capacity,Maximum known or estimated movement capability under demanding conditions,4,motion_capacity
+avg_speed,"Typical locomotion speed in the relevant medium, with context (foraging, cruising, escape) where available.",4,motion_capacity
+typical_daily_distance,"Typical distance moved per day or per activity cycle, if measured or reliably estimated.",4,motion_capacity
+migration_and_dispersal,"Directional movements or relocations across seasons or life stages, including dispersal events.",3,mobility
+site_fidelity,"Tendency to return to the same breeding, feeding, or resting sites, where documented.",4,migration_and_dispersal
+dispersal_stage,"The life stage when dispersal tends to occur (for example juvenile dispersal), if evidenced.",4,migration_and_dispersal
+seasonal_movements,"Recurring seasonal shifts in location or habitat use, distinct from migration.",4,migration_and_dispersal
+migration_pattern,"The dominant migration type and timing (for example anadromous migration), if applicable.",4,migration_and_dispersal
+space_use_patterns,"How space is used, including range patterns, site use, and any stable spatial structure.",3,mobility
+connectivity,"How barriers, corridors, and connectivity enable or restrict movement and access to resources.",4,space_use_patterns
+barriers_corridors_connectivity,"How barriers, corridors, and connectivity enable or restrict movement and access to resources.",5,connectivity
+connectivity_requirements,Minimal connectivity conditions needed to maintain life-cycle movements and population viability.,5,connectivity
+barrier_types,"The main obstacle types that alter movement (for example fences, roads, weirs, fast-flow reaches, dry gaps)",5,connectivity
+crossing_thresholds,"The maximum gap, height, depth, or flow velocity tolerated when crossing obstacles",5,connectivity
+crossing_points,"Points where movement concentrates (for example underpasses, fords, fish passes), if applicable.",5,connectivity
+vertical_use,"ase of vertical space such as soil depth, water column, or canopy height, measured in km.",4,space_use_patterns
+corridor_dependence,Reliance on specific corridors or connected habitat features to move safely or efficiently.,5,connectivity
+habitual areas,"areas used disproportionately for key activities (for example feeding, resting, breeding), if known.",4,space_use_patterns
+territory,"a spatial area actively defended or socially regulated by an organism against others, measured in km²",4,space_use_patterns
+territorial_range,"typical min to max area or linear extent of territory, measured in km²",5,territory
+intra_specific_overlap,"degree to which territories or home ranges overlap among conspecifics, category none, low, medium, high",5,territory
+defence_mechanism,"the set of behavioural, sensory, physical, or social actions by which an organism establishes, maintains, or enforces control over a territory by deterring, excluding, or regulating access by others",5,territory
+infanticide,"killing dependent offspring (typically of conspecifics) in order to eliminate future rivals, disrupt competing lineages, or induce reproductive resetting, thereby securing territorial, mating, or resource advantage",6,defence_mechanism
+occupation,passively holding ground or space through presence,6,defence_mechanism
+patrolling,regular movement along territorial boundaries to reinforce presence and detect intrusions,6,defence_mechanism
+chemical_marking,deposition of scent marks or pheromones to delineate territorial boundaries or convey occupancy,6,defence_mechanism
+physical_confrontation,direct bodily engagement or aggression used to expel or repel intruders,6,defence_mechanism
+acoustic_signalling,use of vocalisations or sounds to advertise territorial presence or deter intruders,6,defence_mechanism
+home_range_maximal,"the maximal area used without the life cycle, measured in km²",4,space_use_patterns
+visual_signally,"use of body posture, movement, coloration, or antler/horn presentation to signal territorial ownership or dominance",6,defence_mechanism
+movement_mode,The primary and secondary locomotion modes and the medium used for movement.,3,mobility
+vagile,"can be moved by other agents, like wind or water, but cannot move themselves",4,movement_mode
+sessile,permanently attached to a substrate and cannot move independently,4,movement_mode
+motile,can move independently using their own metabolic energy,4,movement_mode
+secondary_modes,"Additional movement modes used in specific contexts or stages, if applicable.",5,motile
+primary_mode,"The dominant movement mode (for example flying, swimming, walking, burrowing) used most of the time.",5,motile
+anthropogenic_entanglements,"Interactions with human infrastructures and practices described as ecological relations, not moral judgements.",3,social_life_and_learned_traditions
+social_life_and_learned_traditions,"Patterns of association, communication, and socially influenced behaviour, defined operationally and without human-centric assumptions.",2,has_
+persecution_or_conflict_risk,"Risks arising from conflict, persecution, or control practices, where evidenced.",4,anthropogenic_entanglements
+resource_subsidies,"Reliance on or exposure to human-derived resources (for example waste, stocked prey), if applicable.",4,anthropogenic_entanglements
+disturbance_and_habituation,Effects of repeated disturbance and any evidence of habituation described behaviourally.,4,anthropogenic_entanglements
+infrastructure_interaction,"How built structures (roads, weirs, lighting, drainage) shape behaviour, access, or risk.",4,anthropogenic_entanglements
+traditions,"Shared behavioural patterns maintained through repeated social transmission and persistence over time, defined operationally.",3,social_life_and_learned_traditions
+persistence_timescale,"Timescale of persistence (within-generation or across generations), if known.",4,traditions
+behavioural_traditions,"Persistent learned behavioural variants shared within a group or population, if documented.",4,traditions
+ecological_traditions,"Persistent learned use of routes, sites, or timing that is socially maintained, if documented.",4,traditions
+social_learning_mechanisms,"Evidence-based ways behaviour is acquired via others, included only when supported by studies.",3,social_life_and_learned_traditions
+learning_contexts,"Behavioural domains where social learning is evidenced (for example foraging, predator avoidance, navigation, breeding).",4,social_learning_mechanisms
+mechanisms_evidenced,"Documented mechanisms (for example imitation, emulation, stimulus enhancement, teaching), if supported by evidence.",4,social_learning_mechanisms
+social_information_use,"Use of information generated by other organisms to guide decisions, without requiring strong claims about culture.",3,social_life_and_learned_traditions
+alarm_information,Responding to warning signals or cues produced by others that indicate danger or risk.,4,social_information_use
+local_enhancement,Increased likelihood of using a place or resource because others are present or have been there.,4,social_information_use
+public_information,Using others' outcomes or success (for example feeding success) as information to guide behaviour.,4,social_information_use
+communication_modalities,"Signalling channels used to influence others or coordinate behaviour, aligned with the species' sensory ecology.",3,social_life_and_learned_traditions
+signal_range_context,"Typical signalling range and context (short-range, long-range, aquatic, nocturnal), if known.",4,communication_modalities
+primary_modalities,"Dominant signalling channels (chemical, vocal, visual, tactile, vibrational), where documented.",4,communication_modalities
+signal_types,"Main signal forms (for example alarm calls, scent marks, displays), if evidenced.",4,communication_modalities
+social_organisation,"Patterns of association describing how individuals coordinate in space and time, recognising flexibility across contexts.",3,social_life_and_learned_traditions
+dominance_or_hierarchy,"Evidence for structured rank, dominance, or role differentiation, only if supported by observations.",4,social_organisation
+group_size_typical,"Typical group size when groups form, including seasonal or situational variation if known.",4,social_organisation
+association_stability,"How stable associations are through time (stable, seasonal, fission-fusion, or transient aggregations).",4,social_organisation
+life_history,"The sequence of events and strategies shaping an organism’s survival, development, reproduction, and lifespan",2,has_
+grouping_pattern,"The typical association pattern (solitary, paired, family-based, group-living), with context dependence where relevant.",4,social_organisation
+parental care,Level of care or protection after birth or hatching.,4,reproductive_cycle
+reproductive_cycle,"When reproduction happens, how many offspring are produced, and whether any care supports early survival.",3,life_history
+offspring_per_event,"Typical number of offspring per reproductive event (litter, clutch, eggs, cocoons).",4,reproductive_cycle
+reproductive_strategy,Whether the organism reproduces across multiple events/seasons (iteroparous) or typically in a single major event (semelparous).,4,reproductive_cycle
+timing,"Typical breeding season or triggers (e.g., temperature, flow, photoperiod).",4,reproductive_cycle
+bottleneck_stage_refinement,Detail to make bottlenecks actionable for risk-linking.,3,life_history
+linked_risks,Pointers to relevant risk or hazard nodes elsewhere in the master mind map.,4,bottleneck_stage_refinement
+bottleneck_description,"A short explanation of why this stage is a bottleneck, grounded in ecology and evidence.",4,bottleneck_stage_refinement
+key_tradeoffs,"The main documented trade-offs shaping growth, reproduction, and survival.",4,life_history_strategy_summary
+life_history_strategy_summary,"A cautious summary of dominant trade-offs, only if supported by evidence.",3,life_history
+strategy_summary,"One sentence summarising the dominant life-history pattern, if well established.",4,life_history_strategy_summary
+survival_and_longevity,Survival patterns across stages and the typical lifespan under natural conditions.,3,life_history
+lifespan_typical,"Typical lifespan under natural conditions, acknowledging variation across context and pressure.",4,survival_and_longevity
+senescence_pattern,Any documented age-related functional decline that affects survival or reproduction.,4,survival_and_longevity
+mortality_sources,"Main ecological sources of mortality (for example predation, disease, starvation, exposure).",4,survival_and_longevity
+stage_specific_survival,"Variation in survival likelihood across life stages (quantitative where available, otherwise qualitative), for example higher in adults and lower in juveniles.",4,survival_and_longevity
+reproduction_refinement,Additional reproductive descriptors that complement timing and offspring number.,3,life_history
+sex_system,"How sexes are organised biologically (for example separate sexes, hermaphroditic), only if evidenced.",4,reproduction_refinement
+mating_system,"The mating pattern (for example monogamous, polygynous), only if evidenced.",4,reproduction_refinement
+offspring_size_or_investment,"Size or energetic investment per offspring, capturing trade-offs between number and investment.",4,reproduction_refinement
+reproductive_frequency,"How often reproductive events occur, including intervals between events where relevant.",4,reproduction_refinement
+size_at_maturity,"Typical size when reproduction becomes possible, where size is more informative than age.",4,maturation
+maturation,The transition to reproductive capability described by age and or size thresholds.,3,life_history
+age_at_maturity,"Typical age when reproduction becomes possible, acknowledging ecological variation.",4,maturation
+growth_and_size,"Growth patterns and size ranges that affect survival, development, reproduction, and lifespan.",3,life_history
+size_at_stage,Size at key life stages or transitions when stage size matters ecologically.,4,growth_and_size
+growth_rate,"A measurable or described rate of growth, if available, noting context and variation.",4,growth_and_size
+body_size_range,"Typical size range for individuals, usually as adults, used to contextualise capability and risk.",4,growth_and_size
+growth_pattern,"The overall shape of growth through time (for example continuous, seasonal, or metamorphic).",4,growth_and_size
+activity_patterns,"day night and seasonal patterns of activity that shape when an organism moves, feeds, rests, and reproduces",2,has_
+timing_sensitivity,"Sensitivity of activity timing to disturbances or environmental change (for example artificial light at night, noise, temperature, flow), where evidenced.",3,activity_patterns
+seasonal_rhythm,seasonal shifts in activity and behaviour that change when and how the organism uses its habitat.,3,activity_patterns
+diel_rhythm,"biologically driven pattern of activity, behaviour, or physiological process that follows a roughly 24-hour cycle",3,activity_patterns
+arrhythmic,no consistent pattern,4,diel_rhythm
+cathemeral,irregular intervals during the day or night,4,diel_rhythm
+crepuscular,active at twilight; typically 1 hr before sunrise or after sunset,4,diel_rhythm
+nocturnal,active during the night,4,diel_rhythm
+diurnal,active during the night,4,diel_rhythm
+sensory_perception,modalities through which to sense the environment,2,has_
+sensory_integration,"how channels combine, signal vs noise",3,sensory_perception
+trade-offs,functional compromises between modalities,4,sensory_integration
+signal-noise_filtering,"what gets prioritised, ignored, treated as background",4,sensory_integration
+dominant_channels,modalities that most strongly guide behaviour in typical contexts,4,sensory_integration
+baroreception,"sensing pressure changes, often linked to depth",3,sensory_perception
+pressure-linked_behavioural_cueing,"use pressure changes to adjust movement, feeding, habitat choice",4,baroreception
+hydrostatic_pressure_detection,detect depth-related pressure changes in water,4,baroreception
+magnetoreception,sensing Earth's magnetic field for orientation and navigation),3,sensory_perception
+magnetic_map,use intensity/inclination as position-like information where applicable,4,magnetoreception
+hygroreception,sensing humidity or moisture shaping survival and habitat choice,3,sensory_perception
+magnetic_compass,detect direction relative to magnetic field,4,magnetoreception
+desiccation_risk_cueing,use dryness/moisture as risk signal triggering sheltering/movement,4,hygroreception
+thermoception,sensing temperature and thermal gradients,3,sensory_perception
+humidity_detection,detect moisture in air or substrate,4,hygroreception
+thermal_cueing_for_behaviour,"use temperature to choose activity patterns, refuges, routes",4,thermoception
+thermal_gradient_detection,detect differences in temperature across microhabitats,4,thermoception
+proprioception_&_vestibular_sensing,"somatic sensory systems that sense body position, movement, acceleration, balance",3,sensory_perception
+kinesthetic_control,sensing and regulating ongoing movement,4,proprioception_&_vestibular_sensing
+load_sensing,"the body can sense weight, tension, or muscular effort (useful for climbers, burrowers, animals moving in fast flow) links to force, strain, and fatigue",5,kinesthetic_control
+movement_dynamics,"sensitivity to speed, direction changes, and rhythm of self‑movement (e.g. stride pattern, tail or fin strokes)",5,kinesthetic_control
+body_schema_flexibility,"the entity can update its sense of body configuration (e.g. animals that squeeze through gaps, change posture in burrows, extend limbs or antennae)",4,proprioception_&_vestibular_sensing
+vestibular_sensing,"detect head orientation, rotation, acceleration to maintain stability",4,proprioception_&_vestibular_sensing
+stability_under_disturbance,"how proprioceptive control is degraded by fatigue, toxins, or substrate change (e.g. slippery banks, sudden flow shifts)",5,vestibular_sensing
+proprioception,internal sensing of limb/body position for coordination,4,proprioception_&_vestibular_sensing
+mechanoreception,"sensing physical forces: touch, pressure, texture, flow, vibration",3,sensory_perception
+nociceptors,"respond to “noxious” stimuli, or essentially anything that causes tissue damage; nociceptors detect tissue damage, not detect pain – our brain interprets perceived tissue damage as painful",4,mechanoreception
+specialised_mechanosensors,structures that sharpen mechanoreception,4,mechanoreception
+lateral_line,"detect water movement and pressure changes around the body, e.g.  fish",5,specialised_mechanosensors
+vibrissae,whiskers or sensitive hairs for touch and water movement,5,specialised_mechanosensors
+flow_and_current_detection,detect moving air or water as a tactile field of forces,4,mechanoreception
+vibration_sensing,"detect vibrations through substrate-borne cues (soil, vegetation, water surface, built structures)",4,mechanoreception
+texture_discrimination,"distinguish surface qualities: roughness, granularity, biofilm, substrate",4,mechanoreception
+touch/pressure_and_contact,"detect direct contact, pressure, tissue deformation",4,mechanoreception
+chemoreception,sensing chemical cues at a distance or via contact,3,sensory_perception
+olfaction,detect chemicals in the gaseous state,4,chemoreception
+waterborne,detect dissolved chemical cues carried in water,5,olfaction
+water_chemistry_discrimination,"detect salinity, pH, dissolved compounds, pollutants as signals",6,waterborne
+imprinting_and_homing_cues,recognise natal or familiar waters where applicable,6,waterborne
+airborne,detect chemical cues carried in air,5,olfaction
+plume/gradient_tracking,follow concentration changes to locate source,6,airborne
+chemical_specificity,"discriminate compounds relevant to food, predators, mates, territory",6,airborne
+auditory_sensitivity,detect very low concentrations,4,hearing
+palpation/antennation,Rapid touching/vibrating of mouthparts or antennae to sample surfaces for chemicals,4,chemoreception
+receptor,organ used for chemoreception,4,chemoreception
+specialised_contact_structures,"e.g. tentacles, palps, proboscis, mouthparts",5,receptor
+external_olfactory_openings,"placement and exposure to flow (downstream, upstream, buried, etc.)",5,receptor
+taste_bud_distribution,"mouth-only vs. extraoral (skin, barbels, fins, legs, antennae)",5,receptor
+olfactory_rosettes_or_laminae,morphology (e.g. lamellae number) as a proxy for sensitivity,5,receptor
+olfactory_receptor_repertoire_size,coarse category: low / moderate / high diversity of receptor gene families,5,receptor
+vomeronasal_organ,"detects specific chemical signals, especially pheromones, influencing social, sexual, and predatory behaviours",5,receptor
+olfactory_epithelium_and_turbinates,"surface area, complexity, airflow patterning",5,receptor
+gustation,"detect chemical cues through direct contact, general sense of taste",4,chemoreception
+foraging_cueing,use contact cues to accept/reject/prioritise food,5,gustation
+distributed_taste_receptors,taste-like sensing beyond the mouth where applicable,5,gustation
+vision,the faculty or state of being able to see,3,sensory_perception
+compensatory_cyclovergence,"the simultaneous torsional movement of both eyes, serves as this orientation mechanism",4,vision
+contrast_sensitivity,The ability to detect differences in luminance or colour between an object and its background. Often quantified by the Contrast Sensitivity Function (CSF),4,vision
+depth_perception,The ability to judge distance and three-dimensional spatial relationships,4,vision
+motion_detection,The capacity to detect and interpret movement within the visual field,4,vision
+monocular_depth_cues,"use cues available to a single eye to interpret 3D layouts, allowing for a wider field of view such as Motion Parallax  or Photoreceptor Microsaccades",5,depth_perception
+field_of_view,The spatial extent of the visual environment perceivable at a given moment,4,vision
+binocular_stereopsis,horizontal separation of eyes to create binocular disparity—slightly different images on each retina that the brain merges to infer distance,5,depth_perception
+binocular_overlap,"e.g. ~55°–65°, ~140°",5,field_of_view
+horizontal_FOV,e.g. ~180°,5,field_of_view
+temporal_resolution_sound,"The ability to resolve changes in visual stimuli over time, including motion and flicker",4,hearing
+orbital_convergence,"Positioning category for eyes: frontal, lateral, posterior",5,field_of_view
+photo_receptivity,The capacity of retinal cells to detect photons within a wavelength range,4,vision
+acuity,The ability of the eye to perceive static spatial detail,4,vision
+polarisation,"The ability to detect the orientation of light waves, aiding navigation and contrast detection",5,photo_receptivity
+monochromatic,"Possessing a single functional photoreceptor class, enabling light–dark discrimination without colour differentiation",5,photo_receptivity
+infrared,"The ability of photoreceptors to detect wavelengths in the infrared spectrum, only cases of near IR (750-1500nm) have link to photoreception, otherwise alternate organ does thermoception.",5,photo_receptivity
+dichromatic,"Possessing two types of cone cells, enabling colour discrimination across two primary spectral channels",5,photo_receptivity
+trichromatic,Possessing three cone types enabling finer colour distinctions across three channels,5,photo_receptivity
+hearing,the ability to perceive sound through detection of vibrations (pressure waves) in the environment.,3,sensory_perception
+ultraviolet,The ability of photoreceptors to detect wavelengths in the ultraviolet spectrum (typically 300–400 nm),5,photo_receptivity
+bone_conduction,A pathway where vibrations bypass the outer ear and travel through the skull to the inner ear.,4,hearing
+echolocation,Active Sonar ability to emit sounds and analyse the returning echoes to navigate,4,hearing
+medium,"how detection changes in air, water, or through substrates",4,hearing
+threshold_curves,different threshold curves (e.g. air vs underwater),5,medium
+biotremology,substrate‑borne vibration (e.g. insects),5,medium
+directionality,ability to infer sound source location (localisation),4,hearing
+spectral_cues,detect changes in frequency content via changes to specrum e.g. pinna effect,5,directionality
+binaural_cues,Determining horizontal and vertical direction of a source often via interaural level difference or interaural time difference.,5,directionality
+distance_perception,"Cues used to infer the distance or depth of a source, such as the direct-to-reverberant energy ratio (ratio of original sound to echoes) and the initial time delay gap.",5,directionality
+pinnae_mobility,Ability to rotate external ears to enhance directional detection/disambiguation via muscle control. Features: rotational range (degrees),4,hearing
+frequency_range,Span of frequencies detectable,4,hearing
+human_audible_spectrum,20Hz - 20kHz,5,frequency_range
+infrasound,"The ability to detect sounds below 20 Hz. Long-distance communication, sensing environmental phenomena  like thunderstorms.",5,frequency_range
+ultrasound,Ability to detect sounds above 20 kHz.,5,frequency_range
+gestation_length,The duration of embryo development from conception to birth,4,reproductive_cycle
+temporal_resolution_vision,"The ability to resolve changes in visual stimuli over time, including motion and flicker",4,vision
+tetrachromatic,Possessing four cone types enabling finer colour distinctions across three channels,5,photo_receptivity
+airborne_sensitivity,low medium or high,6,airborne`;
+
+    const width = window.innerWidth - 350;
+    const height = window.innerHeight;
+    const margin = {top: 20, right: 120, bottom: 20, left: 120};
+
+    const svg = d3.select("#graph-container").append("svg")
+        .attr("width", "100%")
+        .attr("height", "100%")
+        .call(d3.zoom().scaleExtent([0.1, 3]).on("zoom", (event) => {
+            g.attr("transform", event.transform);
+        }))
+        .append("g");
+
+    const g = svg.append("g")
+        .attr("transform", `translate(${margin.left},${margin.top})`);
+
+    let i = 0;
+    let root;
+
+    const tree = d3.tree().nodeSize([40, 240]);
+
+    // Parse the embedded CSV data
+    const data = d3.csvParse(csvData);
+
+    // Stratify the CSV data into a hierarchy
+    const stratify = d3.stratify()
+        .id(d => d.id)
+        .parentId(d => d.parent);
+
+    root = stratify(data);
+    root.x0 = height / 2;
+    root.y0 = 0;
+
+    // Collapse children by default
+    if (root.children) {
+        root.children.forEach(collapse);
+    }
+
+    update(root);
+
+    // Button event listeners
+    document.getElementById('expand-btn').addEventListener('click', () => {
+        expandAll(root);
+        update(root);
+    });
+
+    document.getElementById('collapse-btn').addEventListener('click', () => {
+        if (root.children) {
+            root.children.forEach(collapseAll);
+            update(root);
+        }
+    });
+
+    function collapse(d) {
+        if (d.children) {
+            d._children = d.children;
+            d._children.forEach(collapse);
+            d.children = null;
+        }
+    }
+
+    function expand(d) {
+        if (d._children) {
+            d.children = d._children;
+            d._children = null;
+        }
+    }
+
+    function expandAll(d) {
+        expand(d);
+        if (d.children) {
+            d.children.forEach(expandAll);
+        }
+    }
+
+    function collapseAll(d) {
+        collapse(d);
+    }
+
+    function update(source) {
+        const nodes = tree(root).descendants();
+        const links = nodes.slice(1);
+
+        nodes.forEach(d => d.y = d.depth * 250);
+
+        // --- Nodes ---
+        const node = g.selectAll('g.node')
+            .data(nodes, d => d.id || (d.id = ++i));
+
+        const nodeEnter = node.enter().append('g')
+            .attr('class', 'node')
+            .attr("transform", d => `translate(${source.y0},${source.x0})`)
+            .on('click', (event, d) => {
+                showDetails(d);
+                toggle(d);
+                update(d);
+            });
+
+        nodeEnter.append('circle')
+            .attr('r', 1e-6);
+
+        nodeEnter.append('text')
+            .attr("dy", ".35em")
+            .attr("x", d => d.children || d._children ? -13 : 13)
+            .attr("text-anchor", d => d.children || d._children ? "end" : "start")
+            .text(d => d.data.id);
+
+        const nodeUpdate = nodeEnter.merge(node);
+
+        nodeUpdate.transition().duration(400)
+            .attr("transform", d => `translate(${d.y},${d.x})`);
+
+        nodeUpdate.select('circle')
+            .attr('r', 8)
+            .attr('cursor', 'pointer')
+            .attr('class', d => d._children ? 'node--collapsed' : '');
+
+        const nodeExit = node.exit().transition().duration(400)
+            .attr("transform", d => `translate(${source.y},${source.x})`)
+            .remove();
+
+        nodeExit.select('circle').attr('r', 1e-6);
+
+        // --- Links ---
+        const link = g.selectAll('path.link')
+            .data(links, d => d.id);
+
+        const linkEnter = link.enter().insert('path', "g")
+            .attr('class', 'link')
+            .attr('d', d => {
+                const o = {x: source.x0, y: source.y0};
+                return diagonal(o, o);
+            });
+
+        const linkUpdate = linkEnter.merge(link);
+
+        linkUpdate.transition().duration(400)
+            .attr('d', d => diagonal(d, d.parent));
+
+        const linkExit = link.exit().transition().duration(400)
+            .attr('d', d => {
+                const o = {x: source.x, y: source.y};
+                return diagonal(o, o);
+            })
+            .remove();
+
+        nodes.forEach(d => {
+            d.x0 = d.x;
+            d.y0 = d.y;
+        });
+    }
+
+    function diagonal(s, d) {
+        return `M ${s.y} ${s.x}
+                C ${(s.y + d.y) / 2} ${s.x},
+                  ${(s.y + d.y) / 2} ${d.x},
+                  ${d.y} ${d.x}`;
+    }
+
+    function toggle(d) {
+        if (d.children) {
+            d._children = d.children;
+            d.children = null;
+        } else {
+            d.children = d._children;
+            d._children = null;
+        }
+    }
+
+    function showDetails(d) {
+        document.getElementById('empty-state').style.display = 'none';
+        document.getElementById('node-content').style.display = 'block';
+        document.getElementById('view-id').innerText = d.data.id;
+        document.getElementById('view-level').innerText = d.data.level;
+        document.getElementById('view-description').innerText = d.data.description || "No description provided.";
+        document.getElementById('view-parent').innerText = d.parent ? "Parent: " + d.parent.data.id : "Root Entity";
+    }
+</script>
+
+</body>
+</html>
